@@ -24,22 +24,48 @@ export function rolloutKey(path: string): string {
 	return basename(basename(path, PACKED), PLAIN);
 }
 
-/** Every rollout under the roots, each one once. */
-export function listRollouts(roots: string[]): string[] {
-	const found = new Map<string, string>();
+async function lineCount(path: string): Promise<number> {
+	const lines = rolloutLines(path);
+	let count = 0;
+	while (!(await lines.next()).done) count += 1;
+	return count;
+}
+
+/**
+ * Every rollout under the roots, each one once. In one folder the plain file
+ * wins. Across folders the longest copy does: Codex has left a file holding
+ * only the first line in sessions/ after archiving a thread, and importing that
+ * one would overwrite the session's stored total with nothing.
+ */
+export async function listRollouts(roots: string[]): Promise<string[]> {
+	const found = new Map<string, Map<string, string>>(); // rollout name -> the copy in each folder
 	const walk = (dir: string) => {
 		for (const entry of readdirSync(dir)) {
 			const full = join(dir, entry);
 			if (statSync(full).isDirectory()) walk(full);
 			else if (entry.endsWith(PLAIN) || entry.endsWith(PACKED)) {
 				// A rollout's name holds its start time and session id, so one name is one rollout, in either folder.
-				const seen = found.get(rolloutKey(full));
-				if (!seen || (seen.endsWith(PACKED) && entry.endsWith(PLAIN))) found.set(rolloutKey(full), full);
+				const copies = found.get(rolloutKey(full)) ?? new Map<string, string>();
+				found.set(rolloutKey(full), copies);
+				if (!copies.has(dir) || entry.endsWith(PLAIN)) copies.set(dir, full);
 			}
 		}
 	};
 	for (const root of roots) if (existsSync(root)) walk(root);
-	return [...found.values()];
+	const chosen: string[] = [];
+	for (const copies of found.values()) {
+		const paths = [...copies.values()].sort((a, b) => Number(a.endsWith(PACKED)) - Number(b.endsWith(PACKED)));
+		let best = paths[0];
+		if (paths.length > 1) {
+			let most = -1;
+			for (const path of paths) {
+				const lines = await lineCount(path);
+				if (lines > most) [best, most] = [path, lines];
+			}
+		}
+		chosen.push(best);
+	}
+	return chosen;
 }
 
 /**

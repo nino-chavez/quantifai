@@ -43,26 +43,46 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe('listRollouts', () => {
-	it('finds plain and compressed rollouts and nothing else', () => {
+	it('finds plain and compressed rollouts and nothing else', async () => {
 		const plain = put('sessions/2026/11/02/' + NAME, TEXT);
 		const packed = put(`archived_sessions/${NAME.replace('0001.jsonl', '0002.jsonl')}.zst`, zstdCompressSync(TEXT));
 		put('sessions/2026/11/02/notes.txt', '');
 		put(`sessions/2026/11/02/${NAME}.zst.tmp`, '');
-		expect(listRollouts([join(home, 'sessions'), join(home, 'archived_sessions'), join(home, 'missing')])).toEqual([plain, packed]);
+		expect(await listRollouts([join(home, 'sessions'), join(home, 'archived_sessions'), join(home, 'missing')])).toEqual([plain, packed]);
 	});
 
-	it('returns a rollout once, as the plain file, when both forms exist', () => {
+	it('returns a rollout once, as the plain file, when both forms exist', async () => {
 		const plain = put('sessions/' + NAME, TEXT);
 		put(`sessions/${NAME}.zst`, zstdCompressSync(TEXT));
-		expect(listRollouts([join(home, 'sessions')])).toEqual([plain]);
+		expect(await listRollouts([join(home, 'sessions')])).toEqual([plain]);
 	});
 
-	it('does the same across the two folders, in either order', () => {
+	it('does the same across the two folders, in either order', async () => {
 		const packed = put(`sessions/${NAME}.zst`, zstdCompressSync(TEXT));
 		const plain = put('archived_sessions/' + NAME, TEXT);
 		const roots = [dirname(packed), dirname(plain)];
-		expect(listRollouts(roots)).toEqual([plain]);
-		expect(listRollouts(roots.reverse())).toEqual([plain]);
+		expect(await listRollouts(roots)).toEqual([plain]);
+		expect(await listRollouts(roots.reverse())).toEqual([plain]);
+	});
+
+	it('never lets a file holding only the first line hide the archived transcript', async () => {
+		const stub = TEXT.split('\n')[0] + '\n';
+		const left = put('sessions/2026/11/02/' + NAME, stub);
+		const packed = put(`archived_sessions/${NAME}.zst`, zstdCompressSync(TEXT));
+		const roots = [join(home, 'sessions'), join(home, 'archived_sessions')];
+		expect(await listRollouts(roots)).toEqual([packed]);
+		expect(await listRollouts([...roots].reverse())).toEqual([packed]);
+		rmSync(packed);
+		const plain = put('archived_sessions/' + NAME, TEXT);
+		expect(await listRollouts(roots)).toEqual([plain]);
+		rmSync(plain);
+		expect(await listRollouts(roots)).toEqual([left]);
+	});
+
+	it('throws when one of two copies cannot be read, so a short one is never imported in its place', async () => {
+		put('sessions/' + NAME, TEXT.split('\n')[0] + '\n');
+		put(`archived_sessions/${NAME}.zst`, 'not zstd');
+		await expect(listRollouts([join(home, 'sessions'), join(home, 'archived_sessions')])).rejects.toThrow(NAME);
 	});
 });
 

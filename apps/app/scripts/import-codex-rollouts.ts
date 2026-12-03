@@ -109,7 +109,7 @@ function projectRoot(cwd: string): string {
 }
 
 async function main() {
-	const files = listRollouts(ROOTS);
+	const files = await listRollouts(ROOTS);
 	const packed = files.filter((f) => f.endsWith('.zst')).length;
 	console.log(`Found ${files.length} rollout files (${packed} compressed) under ${ROOTS.join(', ')}`);
 
