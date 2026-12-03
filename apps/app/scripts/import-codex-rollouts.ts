@@ -8,7 +8,8 @@
  * is the JTBD it said a new reader waits for.
  *
  * Parsing and the one-source-per-file rule live in
- * src/lib/importers/codex-rollout.ts. This script groups by session id ACROSS
+ * src/lib/importers/codex-rollout.ts; finding and reading the files, plain or
+ * compressed (`.jsonl.zst`, Node 22.15+), in codex-rollout-files.ts. This script groups by session id ACROSS
  * files (a resumed thread can span two rollouts) because the server overwrites
  * session totals: every file of a session must be in the same run.
  *
@@ -32,11 +33,11 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { createInterface } from 'node:readline';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { loadDotEnv, postIngestBatch } from './lib/ingest-client';
+import { listRollouts, rolloutKey, rolloutLines } from '../src/lib/importers/codex-rollout-files';
 import { createCodexRolloutParser, type CodexRollout, type OpenAIUsageTotals } from '../src/lib/importers/codex-rollout';
 import { newAccumulator, accumulate, dominantModel, type UsageMessage } from '../src/lib/importers/usage-record';
 import { normalizeProjectPath } from '../src/lib/attribution/project-path';
@@ -57,46 +58,24 @@ const ROOTS = [join(CODEX_HOME, 'sessions'), join(CODEX_HOME, 'archived_sessions
 const MESSAGE_POST_CHUNK = 4000;
 const SESSION_POST_CHUNK = 1000;
 
-function walk(dir: string): string[] {
-	if (!existsSync(dir)) return [];
-	const out: string[] = [];
-	for (const entry of readdirSync(dir)) {
-		const full = join(dir, entry);
-		const st = statSync(full);
-		if (st.isDirectory()) out.push(...walk(full));
-		else if (entry.endsWith('.jsonl')) out.push(full);
-	}
-	return out;
-}
-
 /** Session id and cwd from a rollout's session_meta line (first lines only). */
 async function rolloutMeta(path: string): Promise<{ id: string | null; cwd: string | null }> {
-	const stream = createReadStream(path, { encoding: 'utf8' });
-	const rl = createInterface({ input: stream, crlfDelay: Infinity });
-	try {
-		for await (const line of rl) {
-			if (!line.includes('"session_meta"')) continue;
-			try {
-				const payload = JSON.parse(line).payload;
-				return { id: payload?.id ?? null, cwd: payload?.cwd ?? null };
-			} catch {
-				return { id: null, cwd: null };
-			}
+	for await (const line of rolloutLines(path)) {
+		if (!line.includes('"session_meta"')) continue;
+		try {
+			const payload = JSON.parse(line).payload;
+			return { id: payload?.id ?? null, cwd: payload?.cwd ?? null };
+		} catch {
+			return { id: null, cwd: null };
 		}
-		return { id: null, cwd: null };
-	} finally {
-		// Returning early leaves the stream open; closing readline does not close
-		// it. One leaked descriptor per rollout runs into launchd's 256 limit.
-		rl.close();
-		stream.destroy();
 	}
+	return { id: null, cwd: null };
 }
 
 async function parseFile(path: string, baselineTotal: OpenAIUsageTotals | null): Promise<CodexRollout> {
-	const parser = createCodexRolloutParser({ fileKey: basename(path, '.jsonl'), baselineTotal });
-	const rl = createInterface({ input: createReadStream(path, { encoding: 'utf8' }), crlfDelay: Infinity });
+	const parser = createCodexRolloutParser({ fileKey: rolloutKey(path), baselineTotal });
 	let index = 0;
-	for await (const line of rl) parser.push(line, index++);
+	for await (const line of rolloutLines(path)) parser.push(line, index++);
 	return parser.finish();
 }
 
@@ -130,8 +109,9 @@ function projectRoot(cwd: string): string {
 }
 
 async function main() {
-	const files = ROOTS.flatMap(walk);
-	console.log(`Found ${files.length} rollout files under ${ROOTS.join(', ')}`);
+	const files = listRollouts(ROOTS);
+	const packed = files.filter((f) => f.endsWith('.zst')).length;
+	console.log(`Found ${files.length} rollout files (${packed} compressed) under ${ROOTS.join(', ')}`);
 
 	// Group files by session id, then parse each session's rollouts oldest
 	// first (filenames start with the rollout's start time) so a resumed file's
@@ -160,7 +140,7 @@ async function main() {
 	let unpricedTokens = 0;
 	let resumedFiles = 0;
 	for (const sessionFiles of filesBySession.values()) {
-		sessionFiles.sort((a, b) => basename(a).localeCompare(basename(b)));
+		sessionFiles.sort((a, b) => rolloutKey(a).localeCompare(rolloutKey(b)));
 		let baseline: OpenAIUsageTotals | null = null;
 		for (const file of sessionFiles) {
 			if (baseline) resumedFiles += 1;
