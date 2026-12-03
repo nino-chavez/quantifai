@@ -32,7 +32,9 @@ Three importers:
   JSONL session files.
 - `npm run import:git` (`scripts/import-git-events.ts`): git commits.
 - `npm run import:codex` (`scripts/import-codex-rollouts.ts`): Codex
-  rollouts under `~/.codex`, priced from `openai-pricing.ts`. Remote only;
+  rollouts under `~/.codex`, including the `.jsonl.zst` files Codex
+  compresses after a week (needs Node 22.15 or newer), priced from
+  `openai-pricing.ts`. Remote only;
   `--dry-run` prints totals without sending. Usage is in the script's header.
 
 ```sh
