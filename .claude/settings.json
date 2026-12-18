@@ -1,5 +1,5 @@
 {
-  "_comment": "Project-level Blueprint imposition layer. Stamped into every initiative by blueprint-init so the SessionStart hook fires regardless of global ~/.claude config. The hook injects METHODOLOGY.md + variant-selection.md + portal-and-tier-ladder.md at session start. See METHODOLOGY-AMENDMENTS.md (2026-06-16, imposition-layer install gap).",
+  "_comment": "Project-level Blueprint imposition layer. Stamped into every initiative by blueprint-init so the SessionStart hook fires regardless of global ~/.claude config. The hook sends a start brief at session start: the sections of variant-selection.md and portal-and-tier-ladder.md that this initiative declares, and where to read METHODOLOGY.md and the rest. It stays under the 10,000 characters Claude Code keeps from a hook. See METHODOLOGY-AMENDMENTS.md (2026-06-16, imposition-layer install gap).",
   "hooks": {
     "SessionStart": [
       {
